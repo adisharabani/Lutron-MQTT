@@ -43,3 +43,5 @@ def test_command_builders():
     assert p.cmd_set_sysvar("23", "2") == "#SYSVAR,23,1,2"
     assert p.cmd_query_led("8", "81") == "?DEVICE,8,81,9"
     assert p.cmd_press("8", "1") == ["#DEVICE,8,1,3", "#DEVICE,8,1,4"]
+    assert p.cmd_monitoring() == "#MONITORING,255,1"          # enable all monitoring
+    assert p.cmd_monitoring(10, 2) == "#MONITORING,10,2"      # disable a specific type

@@ -16,11 +16,18 @@ Protocol reference (the telnet integration access point, port 23):
     ?SYSVAR,<id>,1 / #SYSVAR,<id>,1,<value>               read / set a variable
     ?DEVICE,<id>,<led>,9                                  read a button's LED
     #DEVICE,<id>,<button>,3 then ,4                       press and release a button
+    #MONITORING,<type>,<action>                           turn a monitoring type on (1) / off (2)
+
+By default the repeater only pushes some kinds of change unsolicited; enabling all monitoring
+(`#MONITORING,255,1`) makes it push every change — outputs, buttons, LEDs and system variables — so
+we don't miss a variable change just because nobody queried it.
 """
 
 from __future__ import annotations
 
-STATUS = "$status"   # retained <prefix>/$status: "online" / "offline"
+STATUS = "$status"       # retained <prefix>/$status: "online" / "offline"
+STRUCTURE = "$structure" # retained <prefix>/$structure: JSON catalog of followed devices
+MONITOR_ALL = 255        # #MONITORING type meaning "all monitoring"
 
 
 def _num(text: str):
@@ -102,3 +109,8 @@ def cmd_query_led(dev: str, led: str) -> str:
 def cmd_press(dev: str, button: str) -> list[str]:
     """A momentary press: Lutron wants a press (3) then a release (4)."""
     return [f"#DEVICE,{dev},{button},3", f"#DEVICE,{dev},{button},4"]
+
+
+def cmd_monitoring(mtype: int | str = MONITOR_ALL, action: int | str = 1) -> str:
+    """Enable (action 1) or disable (2) a monitoring type; 255 enables all of them."""
+    return f"#MONITORING,{mtype},{action}"

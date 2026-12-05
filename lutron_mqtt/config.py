@@ -24,7 +24,12 @@ YAML shape:
 
 kinds: output (lights, switches, outlets, fans — a 0..100 level), shade (a level plus tilt),
 sysvar (a Lutron integration variable), keypad (physical/Pico buttons: press events in, a press can
-be sent out, LED state where a button has one). ids are strings and must be unique across devices.
+be sent out, LED state where a button has one).
+
+Lutron numbers outputs, devices (keypads) and system variables in *separate* id spaces, so the same
+integration id can be an output and a variable at once. Each kind therefore lives under its own topic
+namespace (output / var / keypad), and devices are keyed on (namespace, id) — so ids only need to be
+unique within a namespace. output and shade are both OUTPUT objects and share the "output" namespace.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from pathlib import Path
 import yaml
 
 KINDS = ("output", "shade", "sysvar", "keypad")
+NAMESPACE = {"output": "output", "shade": "output", "sysvar": "var", "keypad": "keypad"}
 
 
 class ConfigError(ValueError):
@@ -53,7 +59,12 @@ class Device:
     id: str
     kind: str
     name: str = ""
+    area: str = ""
     buttons: list[Button] = field(default_factory=list)
+
+    @property
+    def namespace(self) -> str:
+        return NAMESPACE[self.kind]
 
 
 @dataclass
@@ -75,8 +86,9 @@ class Config:
     devices: list[Device]
 
     @property
-    def by_id(self) -> dict[str, Device]:
-        return {d.id: d for d in self.devices}
+    def by_key(self) -> dict[tuple[str, str], Device]:
+        """Keyed on (namespace, id), since the same id can exist in more than one namespace."""
+        return {(d.namespace, d.id): d for d in self.devices}
 
 
 def _str(v) -> str:
@@ -97,7 +109,8 @@ def _device(raw: dict) -> Device:
                               name=_str(b.get("name", ""))))
     if kind == "keypad" and not buttons:
         raise ConfigError(f"device {raw['id']}: a keypad needs at least one button")
-    return Device(id=_str(raw["id"]), kind=kind, name=_str(raw.get("name", "")), buttons=buttons)
+    return Device(id=_str(raw["id"]), kind=kind, name=_str(raw.get("name", "")),
+                  area=_str(raw.get("area", "")), buttons=buttons)
 
 
 def build_devices(raw: list[dict]) -> list[Device]:
@@ -105,9 +118,10 @@ def build_devices(raw: list[dict]) -> list[Device]:
     devices, seen = [], set()
     for d in raw:
         dev = _device(d)
-        if dev.id in seen:
+        key = (dev.namespace, dev.id)
+        if key in seen:
             continue
-        seen.add(dev.id)
+        seen.add(key)
         devices.append(dev)
     return devices
 
@@ -124,10 +138,10 @@ def parse_config(data: dict) -> Config:
         password=(str(m["password"]) if m.get("password") else None),
         client_id=_str(m.get("client_id", "lutron-mqtt")))
     devices = [_device(d) for d in (data.get("devices") or [])]
-    ids = [d.id for d in devices]
-    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    keys = [(d.namespace, d.id) for d in devices]
+    dupes = sorted({f"{ns}/{i}" for ns, i in keys if keys.count((ns, i)) > 1})
     if dupes:
-        raise ConfigError(f"device ids must be unique; repeated: {', '.join(dupes)}")
+        raise ConfigError(f"device ids must be unique within a namespace; repeated: {', '.join(dupes)}")
     return Config(repeater=_str(data["repeater"]), username=_str(data["username"]),
                   password=str(data["password"]), mqtt=mqtt, devices=devices)
 

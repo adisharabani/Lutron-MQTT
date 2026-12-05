@@ -10,7 +10,7 @@ password: integration
 mqtt:
   host: 127.0.0.1
   port: 1883                 # the house's plain broker, where the other device topics already are
-  prefix: lutron             # topic root: lutron/<id>, lutron/<id>/set, lutron/$status
+  prefix: lutron             # topic root: lutron/output/<id>, lutron/var/<id>, lutron/keypad/<id>/...
   # username: ...            # optional, if the broker requires auth
   # password: ...
   # client_id: lutron-mqtt
@@ -21,18 +21,19 @@ mqtt:
 # integration report at startup — the repeater serves it at http://<repeater>/DbXmlInfo.xml. Run
 # `python -m lutron_mqtt.discover <repeater>` to see what that finds (and seed this list from it).
 # Sysvars aren't in the report, so list any you need by hand even when auto-discovering the rest.
+# The optional `area` (room) is carried through to the lutron/$structure catalog but otherwise unused.
 devices:
   # output: a 0..100 level (lights, switches, outlets, fans). "on" is 100, "off" is 0.
-  - { id: 165, kind: output, name: Dolphin switch }
+  - { id: 165, kind: output, name: Dolphin switch, area: Pool }        # -> lutron/output/165
 
-  # shade: an output plus tilt (lutron/<id> for the level, lutron/<id>/tilt for the tilt).
+  # shade: an output plus tilt (lutron/output/<id> level, lutron/output/<id>/tilt tilt).
   - { id: 12, kind: shade, name: Living room shade }
 
-  # sysvar: a Lutron integration variable; lutron/<id> carries its value.
-  - { id: 23, kind: sysvar, name: Vacation mode }
+  # sysvar: a Lutron integration variable; lutron/var/<id> carries its value.
+  - { id: 23, kind: sysvar, name: Vacation mode }                      # -> lutron/var/23
 
-  # keypad: physical / Pico buttons. Presses arrive on lutron/<id>/button/<btn>; publish "press" to
-  # lutron/<id>/button/<btn>/set to tap one; a button with an LED reports it on .../led.
+  # keypad: physical / Pico buttons. Presses arrive on lutron/keypad/<id>/button/<btn>; publish
+  # "press" to lutron/keypad/<id>/button/<btn>/set to tap one; a button with an LED reports .../led.
   - id: 8
     kind: keypad
     name: Entrance keypad

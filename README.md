@@ -11,18 +11,26 @@ session).
 
 ## Topics
 
-Under the configured prefix (default `lutron`):
+Under the configured prefix (default `lutron`). Lutron numbers outputs, keypads and system variables
+in **separate** id spaces (the same id can be an output *and* a variable), so each lives under its
+own namespace — `output`, `var`, `keypad`:
 
 | Topic | Meaning | Retained |
 |---|---|---|
-| `lutron/<id>` | output level `0`–`100`, or a sysvar's value | yes |
-| `lutron/<id>/set` | write it (`0`–`100`, or a sysvar value) | — |
-| `lutron/<id>/tilt` | a shade's tilt `0`–`100` | yes |
-| `lutron/<id>/tilt/set` | write it | — |
-| `lutron/<id>/button/<btn>` | `press` / `release` as it happens | no (events) |
-| `lutron/<id>/button/<btn>/set` | payload `press` taps the button | — |
-| `lutron/<id>/button/<btn>/led` | a keypad button's LED, `1` / `0` | yes |
+| `lutron/output/<id>` | output level `0`–`100` (lights, shades, outlets, fans) | yes |
+| `lutron/output/<id>/set` | write it | — |
+| `lutron/output/<id>/tilt` | a shade's tilt `0`–`100` | yes |
+| `lutron/output/<id>/tilt/set` | write it | — |
+| `lutron/var/<id>` | a Lutron integration variable's value | yes |
+| `lutron/var/<id>/set` | write it | — |
+| `lutron/keypad/<id>/button/<btn>` | `press` / `release` as it happens | no (events) |
+| `lutron/keypad/<id>/button/<btn>/set` | payload `press` taps the button | — |
+| `lutron/keypad/<id>/button/<btn>/led` | a keypad button's LED, `1` / `0` | yes |
 | `lutron/$status` | `online` / `offline` (also the MQTT last-will) | yes |
+| `lutron/$structure` | JSON catalog of the followed devices (names, rooms, buttons) | yes |
+
+On connect the service enables all repeater monitoring (`#MONITORING,255,1`) so every change —
+including system variables — is pushed, not just replies to its own queries.
 
 ## Configure
 
@@ -72,5 +80,5 @@ are all unit-tested without a real repeater or broker.
 ## Scope
 
 Covers outputs, shades, keypad/Pico buttons and Lutron variables — the things automations need. It
-does not expose a device *structure*: the catalog (names, rooms, which id is what) lives wherever the
-config is generated, not here.
+publishes a device *catalog* on `lutron/$structure` (each device's namespace, id, kind, name, room
+and, for keypads, buttons), so a consumer can map ids to names without the config file.

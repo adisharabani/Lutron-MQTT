@@ -1,34 +1,44 @@
 """Bridges the repeater (LutronClient) and MQTT, following the device list in the config.
 
 Topic layout under the configured prefix (default `lutron`), modelled on our HomeKit-over-MQTT
-service — retained current values, a `/set` topic to write, a retained `$status` with a last-will:
+service — retained current values, a `/set` topic to write, a retained `$status` with a last-will,
+and a retained `$structure` catalog. Each device lives under its Lutron object-type namespace
+(output / var / keypad) because outputs, variables and keypads are numbered in separate id spaces:
 
-    lutron/<id>                      output level 0..100, or a sysvar's value   (retained)
-    lutron/<id>/set                  write it
-    lutron/<id>/tilt                 a shade's tilt 0..100                       (retained)
-    lutron/<id>/tilt/set             write it
-    lutron/<id>/button/<btn>         "press" / "release" as it happens          (not retained: events)
-    lutron/<id>/button/<btn>/set     payload "press" taps the button
-    lutron/<id>/button/<btn>/led     a keypad button's LED, "1" / "0"           (retained)
-    lutron/$status                   "online" / "offline"                       (retained, last-will)
+    lutron/output/<id>                      output level 0..100 (lights, shades, outlets)  (retained)
+    lutron/output/<id>/set                  write it
+    lutron/output/<id>/tilt                 a shade's tilt 0..100                           (retained)
+    lutron/output/<id>/tilt/set             write it
+    lutron/var/<id>                         a Lutron integration variable's value          (retained)
+    lutron/var/<id>/set                     write it
+    lutron/keypad/<id>/button/<btn>         "press" / "release" as it happens          (not retained)
+    lutron/keypad/<id>/button/<btn>/set     payload "press" taps the button
+    lutron/keypad/<id>/button/<btn>/led     a keypad button's LED, "1" / "0"               (retained)
+    lutron/$status                          "online" / "offline"                 (retained, last-will)
+    lutron/$structure                       JSON catalog of the followed devices           (retained)
 
 `online`/`offline` tracks the repeater link (and the last-will covers the service dying), so a stale
-retained value isn't trusted when either is down.
+retained value isn't trusted when either is down. `$structure` carries each device's namespace, id,
+kind, name, room and (for keypads) buttons, so a consumer has the catalog without the config file.
 
-The mapping (event_topic, set_commands, initial_queries) is pure so it can be tested on its own; run()
-wires it to the broker and the repeater.
+The mapping (event_topic, set_commands, initial_queries, structure) is pure so it can be tested on
+its own; run() wires it to the broker and the repeater.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 
 import aiomqtt
 
 from . import protocol
-from .config import Config
+from .config import NAMESPACE, Config
 from .lutron import LutronClient
+
+# a repeater event's type → the topic namespace it belongs in
+EVENT_NS = {"output": "output", "tilt": "output", "sysvar": "var", "button": "keypad", "led": "keypad"}
 
 log = logging.getLogger("bridge")
 
@@ -37,8 +47,9 @@ class Bridge:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.prefix = cfg.mqtt.prefix
-        self.by_id = cfg.by_id
+        self.by_key = cfg.by_key
         self.status_topic = f"{self.prefix}/{protocol.STATUS}"
+        self.structure_topic = f"{self.prefix}/{protocol.STRUCTURE}"
         self._pub_q: asyncio.Queue = asyncio.Queue()
         self.lutron = LutronClient(cfg.repeater, cfg.username, cfg.password,
                                    on_event=self._on_event, on_ready=self._on_ready, on_status=self._on_status)
@@ -47,41 +58,50 @@ class Bridge:
     def event_topic(self, ev: dict) -> tuple[str, str, bool] | None:
         """A repeater event → (topic, payload, retain), or None to drop it (an id we don't follow, or
         a kind that doesn't match how it's configured)."""
-        dev = self.by_id.get(ev.get("id", ""))
+        t = ev["type"]
+        ns = EVENT_NS.get(t)
+        if ns is None:
+            return None
+        dev = self.by_key.get((ns, ev.get("id", "")))
         if not dev:
             return None
-        t = ev["type"]
-        if t == "output" and dev.kind in ("output", "shade"):
-            return f"{self.prefix}/{dev.id}", protocol.format_level(ev["level"]), True
+        p = self.prefix
+        if t == "output":                       # a level on an OUTPUT (output or shade)
+            return f"{p}/output/{dev.id}", protocol.format_level(ev["level"]), True
         if t == "tilt" and dev.kind == "shade":
-            return f"{self.prefix}/{dev.id}/tilt", protocol.format_level(ev["level"]), True
-        if t == "sysvar" and dev.kind == "sysvar":
-            return f"{self.prefix}/{dev.id}", str(ev["value"]), True
-        if t == "button" and dev.kind == "keypad":
-            return f"{self.prefix}/{dev.id}/button/{ev['button']}", ev["action"], False
-        if t == "led" and dev.kind == "keypad":
-            return f"{self.prefix}/{dev.id}/button/{ev['button']}/led", "1" if ev["on"] else "0", True
+            return f"{p}/output/{dev.id}/tilt", protocol.format_level(ev["level"]), True
+        if t == "sysvar":
+            return f"{p}/var/{dev.id}", str(ev["value"]), True
+        if t == "button":
+            return f"{p}/keypad/{dev.id}/button/{ev['button']}", ev["action"], False
+        if t == "led":
+            return f"{p}/keypad/{dev.id}/button/{ev['button']}/led", "1" if ev["on"] else "0", True
         return None
 
     def set_commands(self, topic: str, payload: str) -> list[str]:
-        """A `.../set` message → the repeater command(s) to run (empty if it isn't ours)."""
+        """A `.../set` message → the repeater command(s) to run (empty if it isn't ours).
+
+        Topics are `<prefix>/<namespace>/<id>[/...]/set`."""
         head = self.prefix + "/"
         if not topic.startswith(head) or not topic.endswith("/set"):
             return []
         parts = topic[len(head):-len("/set")].split("/")
-        dev = self.by_id.get(parts[0]) if parts else None
+        if len(parts) < 2:
+            return []
+        ns, dev_id, rest = parts[0], parts[1], parts[2:]
+        dev = self.by_key.get((ns, dev_id))
         if not dev:
             return []
-        if len(parts) == 1:
-            if dev.kind == "sysvar":
-                return [protocol.cmd_set_sysvar(dev.id, payload.strip())]
-            if dev.kind in ("output", "shade"):
+        if ns == "output":
+            if not rest:
                 return [protocol.cmd_set_output(dev.id, payload.strip())]
-        elif len(parts) == 2 and parts[1] == "tilt" and dev.kind == "shade":
-            return [protocol.cmd_set_tilt(dev.id, payload.strip())]
-        elif len(parts) == 3 and parts[1] == "button" and dev.kind == "keypad":
+            if rest == ["tilt"] and dev.kind == "shade":
+                return [protocol.cmd_set_tilt(dev.id, payload.strip())]
+        elif ns == "var" and not rest:
+            return [protocol.cmd_set_sysvar(dev.id, payload.strip())]
+        elif ns == "keypad" and len(rest) == 2 and rest[0] == "button":
             if payload.strip().lower() in ("press", "1", "tap", "on"):
-                return protocol.cmd_press(dev.id, parts[2])
+                return protocol.cmd_press(dev.id, rest[1])
         return []
 
     def initial_queries(self) -> list[str]:
@@ -98,6 +118,22 @@ class Bridge:
                 out += [protocol.cmd_query_led(d.id, b.led) for b in d.buttons if b.led]
         return out
 
+    def structure(self) -> str:
+        """The retained `$structure` catalog of the followed devices, as JSON."""
+        devs = []
+        for d in self.cfg.devices:
+            entry = {"ns": d.namespace, "id": d.id, "kind": d.kind}
+            if d.name:
+                entry["name"] = d.name
+            if d.area:
+                entry["area"] = d.area
+            if d.kind == "keypad":
+                entry["buttons"] = [
+                    {"id": b.id, **({"name": b.name} if b.name else {}), **({"led": b.led} if b.led else {})}
+                    for b in d.buttons]
+            devs.append(entry)
+        return json.dumps({"devices": devs}, ensure_ascii=False)
+
     # ------------------------------------------------------------------ repeater callbacks (sync)
     def _on_event(self, ev: dict) -> None:
         out = self.event_topic(ev)
@@ -105,7 +141,9 @@ class Bridge:
             self._pub_q.put_nowait(out)
 
     def _on_ready(self) -> None:
-        self.lutron.send_many(self.initial_queries())
+        # enable every monitoring type first, so the repeater pushes all changes (incl. variables),
+        # then read current state so the retained values are fresh right away.
+        self.lutron.send_many([protocol.cmd_monitoring()] + self.initial_queries())
 
     def _on_status(self, up: bool) -> None:
         self._pub_q.put_nowait((self.status_topic, "online" if up else "offline", True))
@@ -131,7 +169,9 @@ class Bridge:
                                   identifier=m.client_id, will=will) as client:
             log.info("connected to broker %s:%d (prefix %s)", m.host, m.port, self.prefix)
             await client.publish(self.status_topic, "offline", qos=1, retain=True)
-            for pattern in (f"{self.prefix}/+/set", f"{self.prefix}/+/tilt/set", f"{self.prefix}/+/button/+/set"):
+            await client.publish(self.structure_topic, self.structure(), qos=1, retain=True)
+            for pattern in (f"{self.prefix}/output/+/set", f"{self.prefix}/output/+/tilt/set",
+                            f"{self.prefix}/var/+/set", f"{self.prefix}/keypad/+/button/+/set"):
                 await client.subscribe(pattern, qos=1)
             pub = asyncio.create_task(self._publisher(client))
             lut = asyncio.create_task(self.lutron.run())

@@ -8,11 +8,12 @@ def _base(**extra):
 
 
 def test_parse_minimal_and_defaults():
-    cfg = parse_config(_base(devices=[{"id": 165, "kind": "output", "name": "Dolphin"}]))
+    cfg = parse_config(_base(devices=[{"id": 165, "kind": "output", "name": "Dolphin", "area": "Pool"}]))
     assert cfg.repeater == "192.168.1.100"
     assert cfg.mqtt.host == "127.0.0.1" and cfg.mqtt.port == 1883 and cfg.mqtt.prefix == "lutron"
-    d = cfg.by_id["165"]
+    d = cfg.by_key[("output", "165")]
     assert d.kind == "output" and d.name == "Dolphin" and d.id == "165"   # ids are strings
+    assert d.area == "Pool" and d.namespace == "output"
 
 
 def test_mqtt_overrides():
@@ -25,7 +26,7 @@ def test_mqtt_overrides():
 def test_keypad_buttons():
     cfg = parse_config(_base(devices=[{"id": 8, "kind": "keypad", "name": "Entrance",
                                        "buttons": [{"id": 1, "led": 81, "name": "Welcome"}, {"id": 2}]}]))
-    kp = cfg.by_id["8"]
+    kp = cfg.by_key[("keypad", "8")]
     assert [(b.id, b.led, b.name) for b in kp.buttons] == [("1", "81", "Welcome"), ("2", None, "")]
 
 
@@ -38,6 +39,13 @@ def test_bad_kind_and_duplicates_and_empty_keypad():
     with pytest.raises(ConfigError):
         parse_config(_base(devices=[{"id": 1, "kind": "widget"}]))
     with pytest.raises(ConfigError):
-        parse_config(_base(devices=[{"id": 1, "kind": "output"}, {"id": 1, "kind": "sysvar"}]))
+        parse_config(_base(devices=[{"id": 1, "kind": "output"}, {"id": 1, "kind": "output"}]))  # same namespace
     with pytest.raises(ConfigError):
         parse_config(_base(devices=[{"id": 8, "kind": "keypad"}]))   # keypad with no buttons
+
+
+def test_same_id_in_different_namespaces_is_allowed():
+    # outputs and sysvars are numbered separately in Lutron, so id 1 as both is fine
+    cfg = parse_config(_base(devices=[{"id": 1, "kind": "output"}, {"id": 1, "kind": "sysvar"}]))
+    assert cfg.by_key[("output", "1")].kind == "output"
+    assert cfg.by_key[("var", "1")].kind == "sysvar"

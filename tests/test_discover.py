@@ -1,5 +1,7 @@
-from lutron_mqtt.config import build_devices
-from lutron_mqtt.discover import parse_report
+import yaml
+
+from lutron_mqtt.config import build_devices, parse_config
+from lutron_mqtt.discover import _render, parse_report
 
 # A small report mirroring the real DbXmlInfo.xml shape: Project > Areas > Area holding Outputs and
 # Devices; a keypad Device has Components, each wrapping a Button or an LED; a button's LED shares its
@@ -71,7 +73,19 @@ def test_discovered_devices_validate_and_round_trip():
     assert [(b.id, b.led, b.name) for b in kp.buttons] == [("1", "81", "Welcome"), ("2", None, "")]
 
 
-def test_build_devices_dedupes_ids():
-    raw = [{"id": 5, "kind": "output", "name": "a"}, {"id": 5, "kind": "sysvar", "name": "b"}]
+def test_render_produces_parseable_config():
+    # the CLI output (incl. a keypad with buttons) must parse straight back into a valid config
+    text = _render(parse_report(SAMPLE))
+    cfg = parse_config(yaml.safe_load("repeater: r\nusername: u\npassword: p\n" + text))
+    kp = cfg.by_key[("keypad", "8")]
+    assert kp.area == "Living" and [(b.id, b.led) for b in kp.buttons] == [("1", "81"), ("2", None)]
+    assert cfg.by_key[("output", "205")].kind == "shade"
+
+
+def test_build_devices_dedupes_within_namespace():
+    raw = [{"id": 5, "kind": "output", "name": "a"}, {"id": 5, "kind": "output", "name": "b"}]
     devices = build_devices(raw)
-    assert len(devices) == 1 and devices[0].kind == "output"   # first wins
+    assert len(devices) == 1 and devices[0].name == "a"        # first wins
+    # but the same id in a different namespace is kept
+    both = build_devices([{"id": 5, "kind": "output"}, {"id": 5, "kind": "sysvar"}])
+    assert {d.namespace for d in both} == {"output", "var"}

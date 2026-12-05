@@ -140,20 +140,27 @@ def _render(devices: list[dict]) -> str:
     """Render discovered devices as the ``devices:`` block of a config, with area comments."""
     import yaml
 
+    def flow(d: dict) -> str:
+        return yaml.safe_dump(d, sort_keys=False, allow_unicode=True, default_flow_style=True).strip()
+
     lines = ["devices:"]
     for d in devices:
-        area = d.get("area") or ""
-        buttons = d.get("buttons")
-        head = {"id": int(d["id"]) if str(d["id"]).isdigit() else d["id"],
-                "kind": d["kind"], "name": d.get("name", "")}
-        comment = f"  # {area}" if area else ""
-        if buttons:
-            lines.append(f"  - {yaml.safe_dump(head, sort_keys=False, allow_unicode=True, default_flow_style=True).strip()}{comment}")
+        head = {"id": int(d["id"]) if str(d["id"]).isdigit() else d["id"], "kind": d["kind"]}
+        if d.get("name"):
+            head["name"] = d["name"]
+        if d.get("area"):
+            head["area"] = d["area"]
+        if d.get("buttons"):
+            # block style, so the buttons list can hang off the same mapping
+            block = yaml.safe_dump(head, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True).strip().split("\n")
+            lines.append(f"  - {block[0]}")
+            lines += [f"    {bl}" for bl in block[1:]]
             lines.append("    buttons:")
-            for b in buttons:
-                lines.append(f"      - {yaml.safe_dump(b, sort_keys=False, allow_unicode=True, default_flow_style=True).strip()}")
+            for b in d["buttons"]:
+                lines.append(f"      - {flow(b)}")
         else:
-            lines.append(f"  - {yaml.safe_dump(head, sort_keys=False, allow_unicode=True, default_flow_style=True).strip()}{comment}")
+            lines.append(f"  - {flow(head)}")
     return "\n".join(lines) + "\n"
 
 
