@@ -22,8 +22,8 @@ PORT = 23
 
 class LutronClient:
     def __init__(self, host, username, password, on_event=None, on_ready=None, on_status=None,
-                 reconnect=2.0):
-        self.host, self.username, self.password = host, username, password
+                 reconnect=2.0, port=PORT):
+        self.host, self.port, self.username, self.password = host, port, username, password
         self.on_event = on_event      # (event dict from protocol.parse_line)
         self.on_ready = on_ready      # () once per login: a good moment to query initial state
         self.on_status = on_status    # (bool): the repeater link came up / went down
@@ -138,22 +138,30 @@ class LutronClient:
 
     # ------------------------------------------------------------------ socket loop
     async def run(self) -> None:
-        while not self._stop:
-            try:
-                await self._run_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                log.warning("repeater connection: %s", e)
+        """Hold a session with the repeater, reconnecting on its own, until stop() or cancellation.
+        It can be started again afterwards (the bridge does, for every broker connection): each run
+        begins clean, and one that ends – also by being cancelled mid-session – leaves nothing behind."""
+        self._stop = False
+        try:
+            while not self._stop:
+                try:
+                    await self._run_once()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    log.warning("repeater connection: %s", e)
+                self._set_up(False)
+                self._reset()
+                if self._stop:
+                    break
+                await asyncio.sleep(self.reconnect)
+        finally:
             self._set_up(False)
             self._reset()
-            if self._stop:
-                break
-            await asyncio.sleep(self.reconnect)
 
     async def _run_once(self) -> None:
-        log.info("connecting to repeater %s:%d", self.host, PORT)
-        reader, writer = await asyncio.open_connection(self.host, PORT)
+        log.info("connecting to repeater %s:%d", self.host, self.port)
+        reader, writer = await asyncio.open_connection(self.host, self.port)
         self._writer = writer
         try:
             while not self._stop:
@@ -166,6 +174,7 @@ class LutronClient:
             writer.close()
 
     async def stop(self) -> None:
+        """End the current run(): it closes the connection and returns. A later run() starts afresh."""
         self._stop = True
         if self._writer is not None:
             self._writer.close()

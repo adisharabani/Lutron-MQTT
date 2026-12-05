@@ -94,3 +94,69 @@ def test_structure_catalog():
     kp = by_id["8"]
     assert kp["ns"] == "keypad"
     assert kp["buttons"] == [{"id": "1", "led": "81"}, {"id": "2"}]
+
+
+# ---------------------------------------------------------------- broker sessions (a fake broker and repeater)
+import asyncio
+
+import pytest
+
+from lutron_mqtt import bridge as bridge_module
+from test_lutron import fake_repeater, until
+
+
+class FakeBroker:
+    """Stands in for aiomqtt.Client: keeps what's published, and its connection drops when told to."""
+    sessions: list = []
+
+    def __init__(self, *a, **kw):
+        self.published, self.drop = [], asyncio.Event()
+        FakeBroker.sessions.append(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def publish(self, topic, payload, qos=0, retain=False):
+        self.published.append((topic, payload))
+
+    async def subscribe(self, *a, **kw):
+        pass
+
+    @property
+    def messages(self):
+        async def stream():
+            await self.drop.wait()
+            raise ConnectionError("broker gone")
+            yield
+        return stream()
+
+
+def test_repeater_is_logged_in_to_again_after_a_broker_reconnect(monkeypatch):
+    """Restarting the broker used to leave the bridge connected to it but never again to the repeater."""
+    monkeypatch.setattr(bridge_module.aiomqtt, "Client", FakeBroker)
+    FakeBroker.sessions = []
+
+    async def scenario():
+        logins = []
+        server, port = await fake_repeater(logins)
+        b = _bridge()
+        b.lutron.host, b.lutron.port, b.lutron.reconnect = "127.0.0.1", port, 0.01
+        for n in (1, 2):
+            session = asyncio.create_task(b._session())
+            await until(lambda: len(FakeBroker.sessions) == n
+                        and ("lutron/$status", "online") in FakeBroker.sessions[-1].published)
+            assert len(logins) == n
+            FakeBroker.sessions[-1].drop.set()
+            with pytest.raises(ConnectionError):
+                await session
+            assert not b.lutron._logged_in and b.lutron._writer is None      # nothing left of that session
+        server.close()
+        return FakeBroker.sessions
+
+    first, second = asyncio.run(scenario())
+    for s in (first, second):
+        assert s.published[0] == ("lutron/$status", "offline")              # until the repeater is logged in to
+        assert ("lutron/$status", "online") in s.published

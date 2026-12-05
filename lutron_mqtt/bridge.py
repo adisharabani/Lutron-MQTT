@@ -177,6 +177,8 @@ class Bridge:
             for pattern in (f"{self.prefix}/output/+/set", f"{self.prefix}/output/+/tilt/set",
                             f"{self.prefix}/var/+/set", f"{self.prefix}/keypad/+/button/+/set"):
                 await client.subscribe(pattern, qos=1)
+            while not self._pub_q.empty():      # nothing from before this connection: the repeater
+                self._pub_q.get_nowait()        # is logged in to and read anew below
             pub = asyncio.create_task(self._publisher(client))
             lut = asyncio.create_task(self.lutron.run())
             try:
@@ -185,9 +187,11 @@ class Bridge:
                     for command in self.set_commands(str(msg.topic), payload):
                         self.lutron.send(command)
             finally:
-                pub.cancel()
-                lut.cancel()
+                # the repeater session ends with the broker's, completely, before the next one starts
                 await self.lutron.stop()
+                for t in (pub, lut):
+                    t.cancel()
+                await asyncio.gather(pub, lut, return_exceptions=True)
 
     async def _publisher(self, client: aiomqtt.Client) -> None:
         while True:

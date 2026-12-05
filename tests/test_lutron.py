@@ -85,3 +85,67 @@ def test_prompt_and_lines_in_one_chunk():
     assert {"type": "output", "id": "1", "level": 10.0} in events
     assert {"type": "output", "id": "2", "level": 20.0} in events
     assert c._logged_in and c._ready
+
+
+# ---------------------------------------------------------------- the socket loop, against a fake repeater
+import asyncio
+
+
+async def fake_repeater(logins):
+    """A repeater on a local port that takes any login; `logins` gets one entry per session logged in."""
+    async def handle(reader, writer):
+        try:
+            writer.write(b"\r\nlogin: ")
+            await reader.readline()
+            writer.write(b"password: ")
+            await reader.readline()
+            logins.append(1)
+            writer.write(b"\r\nGNET> ")
+            while await reader.readline():
+                writer.write(b"GNET> ")
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+async def until(cond, seconds=3.0):
+    for _ in range(int(seconds / 0.01)):
+        if cond():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("timed out")
+
+
+def _two_runs(end):
+    """Run the client twice, ending each run with `end(client, task)`; → (logins, status changes)."""
+    async def scenario():
+        logins, ups = [], []
+        server, port = await fake_repeater(logins)
+        c = LutronClient("127.0.0.1", "user", "pass", on_status=ups.append, port=port, reconnect=0.01)
+        for n in (1, 2):
+            task = asyncio.create_task(c.run())
+            await until(lambda: len(logins) == n and c._logged_in)
+            await end(c, task)
+            await asyncio.gather(task, return_exceptions=True)
+        server.close()
+        return logins, ups
+    return asyncio.run(scenario())
+
+
+def test_run_again_after_stop_logs_in_again():
+    async def end(c, task):
+        await c.stop()
+    logins, ups = _two_runs(end)
+    assert len(logins) == 2                      # it used to stay stopped for good after the first stop()
+    assert ups == [True, False, True, False]
+
+
+def test_run_again_after_cancel_logs_in_again():
+    async def end(c, task):
+        task.cancel()                            # mid-session: its login state must not survive into the next
+    logins, ups = _two_runs(end)
+    assert len(logins) == 2
+    assert ups == [True, False, True, False]
