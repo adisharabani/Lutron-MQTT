@@ -26,10 +26,25 @@ Under the configured prefix (default `lutron`):
 
 ## Configure
 
-Copy `config.example.yaml` and fill in your repeater, broker and device list. `kind` is one of
-`output` (lights, switches, outlets, fans), `shade` (a level plus tilt), `sysvar` (a Lutron
-integration variable), or `keypad` (buttons). Integration ids come from the RadioRA2 integration
-report. Device ids must be unique.
+Copy `config.example.yaml` and fill in your repeater and broker. `kind` is one of `output` (lights,
+switches, outlets, fans), `shade` (a level plus tilt), `sysvar` (a Lutron integration variable), or
+`keypad` (buttons). Device ids must be unique.
+
+### Auto-discovery
+
+You don't have to list the devices. The main repeater serves its full integration report over plain
+HTTP at `http://<repeater>/DbXmlInfo.xml`, so leaving `devices` out (or empty) makes the service
+discover every output, shade and keypad (with its buttons and LEDs) at startup. To preview what it
+finds — or to seed a hand-edited list — run:
+
+```bash
+python -m lutron_mqtt.discover <repeater>
+```
+
+Outputs become `output`, motor outputs become `shade`, and keypads come through with their buttons.
+Lutron integration variables (sysvars) aren't in the report, so list any you need by hand even when
+the rest is auto-discovered. Discovery lists *everything*; whatever consumes the topics is free to
+follow only the ids it cares about.
 
 ## Run
 

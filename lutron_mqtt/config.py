@@ -100,6 +100,18 @@ def _device(raw: dict) -> Device:
     return Device(id=_str(raw["id"]), kind=kind, name=_str(raw.get("name", "")), buttons=buttons)
 
 
+def build_devices(raw: list[dict]) -> list[Device]:
+    """Validate a list of device dicts (e.g. from discovery) into Devices, dropping duplicate ids."""
+    devices, seen = [], set()
+    for d in raw:
+        dev = _device(d)
+        if dev.id in seen:
+            continue
+        seen.add(dev.id)
+        devices.append(dev)
+    return devices
+
+
 def parse_config(data: dict) -> Config:
     for key in ("repeater", "username", "password"):
         if not data.get(key):

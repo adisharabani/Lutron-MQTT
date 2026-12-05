@@ -15,6 +15,12 @@ mqtt:
   # password: ...
   # client_id: lutron-mqtt
 
+# devices: which integration ids to follow and how to treat each.
+#
+# Leave this out (or empty) to AUTO-DISCOVER every output, shade and keypad from the repeater's
+# integration report at startup — the repeater serves it at http://<repeater>/DbXmlInfo.xml. Run
+# `python -m lutron_mqtt.discover <repeater>` to see what that finds (and seed this list from it).
+# Sysvars aren't in the report, so list any you need by hand even when auto-discovering the rest.
 devices:
   # output: a 0..100 level (lights, switches, outlets, fans). "on" is 100, "off" is 0.
   - { id: 165, kind: output, name: Dolphin switch }
