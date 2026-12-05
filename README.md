@@ -41,9 +41,10 @@ switches, outlets, fans), `shade` (a level plus tilt), `sysvar` (a Lutron integr
 ### Auto-discovery
 
 You don't have to list the devices. The main repeater serves its full integration report over plain
-HTTP at `http://<repeater>/DbXmlInfo.xml`, so leaving `devices` out (or empty) makes the service
-discover every output, shade and keypad (with its buttons and LEDs) at startup. To preview what it
-finds — or to seed a hand-edited list — run:
+HTTP at `http://<repeater>/DbXmlInfo.xml`, so unless the config lists outputs, shades or keypads itself,
+the service discovers every output, shade and keypad (with its buttons and LEDs) at startup; any
+devices you do list (e.g. sysvars) are added on top, replacing a discovered one with the same id.
+To preview what it finds — or to seed a hand-edited list — run:
 
 ```bash
 python -m lutron_mqtt.discover <repeater>

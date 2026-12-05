@@ -44,6 +44,18 @@ def test_bad_kind_and_duplicates_and_empty_keypad():
         parse_config(_base(devices=[{"id": 8, "kind": "keypad"}]))   # keypad with no buttons
 
 
+def test_discovery_with_hand_listed_sysvars():
+    from lutron_mqtt.config import build_devices, merge_devices, wants_discovery
+    listed = parse_config(_base(devices=[{"id": 304, "kind": "sysvar", "name": "Winter Mode"},
+                                         {"id": 12, "kind": "output", "name": "Mine"}])).devices
+    assert not wants_discovery(listed)                       # an output is listed: no discovery
+    assert wants_discovery([d for d in listed if d.kind == "sysvar"])   # only sysvars: discover the rest
+    found = build_devices([{"id": 12, "kind": "output", "name": "Found"}, {"id": 13, "kind": "output"}])
+    merged = merge_devices(listed, found)
+    assert [(d.namespace, d.id, d.name) for d in merged] == [
+        ("output", "12", "Mine"), ("output", "13", ""), ("var", "304", "Winter Mode")]
+
+
 def test_same_id_in_different_namespaces_is_allowed():
     # outputs and sysvars are numbered separately in Lutron, so id 1 as both is fine
     cfg = parse_config(_base(devices=[{"id": 1, "kind": "output"}, {"id": 1, "kind": "sysvar"}]))

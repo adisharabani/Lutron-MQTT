@@ -17,9 +17,10 @@ mqtt:
 
 # devices: which integration ids to follow and how to treat each.
 #
-# Leave this out (or empty) to AUTO-DISCOVER every output, shade and keypad from the repeater's
-# integration report at startup — the repeater serves it at http://<repeater>/DbXmlInfo.xml. Run
-# `python -m lutron_mqtt.discover <repeater>` to see what that finds (and seed this list from it).
+# Unless you list outputs, shades or keypads here, every output, shade and keypad is AUTO-DISCOVERED
+# from the repeater's integration report at startup (anything listed is added on top) — the
+# repeater serves it at http://<repeater>/DbXmlInfo.xml. Run `python -m lutron_mqtt.discover
+# <repeater>` to see what that finds (and seed this list from it).
 # Sysvars aren't in the report, so list any you need by hand even when auto-discovering the rest.
 # The optional `area` (room) is carried through to the lutron/$structure catalog but otherwise unused.
 devices:

@@ -126,6 +126,20 @@ def build_devices(raw: list[dict]) -> list[Device]:
     return devices
 
 
+def wants_discovery(listed: list[Device]) -> bool:
+    """Discover outputs/shades/keypads unless the config lists any itself (sysvars can't be discovered,
+    so listing only sysvars still discovers the rest)."""
+    return not any(d.kind in ("output", "shade", "keypad") for d in listed)
+
+
+def merge_devices(listed: list[Device], discovered: list[Device]) -> list[Device]:
+    """Discovered devices plus the listed ones; a listed device replaces a discovered one with the
+    same (namespace, id)."""
+    mine = {(d.namespace, d.id): d for d in listed}
+    out = [mine.pop((d.namespace, d.id), d) for d in discovered]
+    return out + list(mine.values())
+
+
 def parse_config(data: dict) -> Config:
     for key in ("repeater", "username", "password"):
         if not data.get(key):
