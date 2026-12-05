@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lutron-mqtt"
+version = "0.1.0"
+description = "Bridge a Lutron RadioRA2 main repeater to MQTT."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["aiomqtt>=2", "PyYAML>=6"]
+
+[project.scripts]
+lutron-mqtt = "lutron_mqtt.__main__:main"
+
+[tool.setuptools]
+packages = ["lutron_mqtt"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

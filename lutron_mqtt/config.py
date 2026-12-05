@@ -1,0 +1,128 @@
+"""Loading the service's configuration. The file is generated elsewhere (for our house, from the
+RadioRA2 integration report, the room list and the HomeKit structure) and handed to this service,
+which is otherwise agnostic to how it was produced. Minimal on purpose: enough to know how to reach
+the repeater and the broker, and which integration ids to follow and how to treat each.
+
+YAML shape:
+
+    repeater: 192.168.1.100
+    username: lutron
+    password: integration
+    mqtt:
+      host: 127.0.0.1
+      port: 1883
+      prefix: lutron           # topic root (default "lutron")
+      username: ...            # optional
+      password: ...            # optional
+      client_id: lutron-mqtt   # optional
+    devices:
+      - { id: 165, kind: output, name: Dolphin switch }
+      - { id: 12,  kind: shade,  name: Living room shade }
+      - { id: 23,  kind: sysvar, name: Vacation mode }
+      - { id: 8,   kind: keypad, name: Entrance keypad,
+          buttons: [ { id: 1, led: 81, name: Welcome }, { id: 2, led: 82, name: Goodbye } ] }
+
+kinds: output (lights, switches, outlets, fans — a 0..100 level), shade (a level plus tilt),
+sysvar (a Lutron integration variable), keypad (physical/Pico buttons: press events in, a press can
+be sent out, LED state where a button has one). ids are strings and must be unique across devices.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+KINDS = ("output", "shade", "sysvar", "keypad")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass
+class Button:
+    id: str
+    led: str | None = None
+    name: str = ""
+
+
+@dataclass
+class Device:
+    id: str
+    kind: str
+    name: str = ""
+    buttons: list[Button] = field(default_factory=list)
+
+
+@dataclass
+class MqttConfig:
+    host: str = "127.0.0.1"
+    port: int = 1883
+    prefix: str = "lutron"
+    username: str | None = None
+    password: str | None = None
+    client_id: str = "lutron-mqtt"
+
+
+@dataclass
+class Config:
+    repeater: str
+    username: str
+    password: str
+    mqtt: MqttConfig
+    devices: list[Device]
+
+    @property
+    def by_id(self) -> dict[str, Device]:
+        return {d.id: d for d in self.devices}
+
+
+def _str(v) -> str:
+    return str(v).strip()
+
+
+def _device(raw: dict) -> Device:
+    if "id" not in raw:
+        raise ConfigError(f"device without an id: {raw}")
+    kind = _str(raw.get("kind", "output")).lower()
+    if kind not in KINDS:
+        raise ConfigError(f"device {raw['id']}: kind must be one of {', '.join(KINDS)} (got {kind!r})")
+    buttons = []
+    for b in raw.get("buttons") or []:
+        if "id" not in b:
+            raise ConfigError(f"device {raw['id']}: a button without an id")
+        buttons.append(Button(id=_str(b["id"]), led=(_str(b["led"]) if b.get("led") is not None else None),
+                              name=_str(b.get("name", ""))))
+    if kind == "keypad" and not buttons:
+        raise ConfigError(f"device {raw['id']}: a keypad needs at least one button")
+    return Device(id=_str(raw["id"]), kind=kind, name=_str(raw.get("name", "")), buttons=buttons)
+
+
+def parse_config(data: dict) -> Config:
+    for key in ("repeater", "username", "password"):
+        if not data.get(key):
+            raise ConfigError(f"missing required setting: {key}")
+    m = data.get("mqtt") or {}
+    mqtt = MqttConfig(
+        host=_str(m.get("host", "127.0.0.1")), port=int(m.get("port", 1883)),
+        prefix=_str(m.get("prefix", "lutron")).rstrip("/") or "lutron",
+        username=(_str(m["username"]) if m.get("username") else None),
+        password=(str(m["password"]) if m.get("password") else None),
+        client_id=_str(m.get("client_id", "lutron-mqtt")))
+    devices = [_device(d) for d in (data.get("devices") or [])]
+    ids = [d.id for d in devices]
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    if dupes:
+        raise ConfigError(f"device ids must be unique; repeated: {', '.join(dupes)}")
+    return Config(repeater=_str(data["repeater"]), username=_str(data["username"]),
+                  password=str(data["password"]), mqtt=mqtt, devices=devices)
+
+
+def load_config(path: str | Path) -> Config:
+    text = Path(path).read_text()
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict):
+        raise ConfigError("the config file must be a YAML mapping")
+    return parse_config(data)

@@ -1,0 +1,35 @@
+# lutron-mqtt configuration.
+#
+# For the Jarvis house this file is generated from the RadioRA2 integration report, the room list and
+# the HomeKit structure, but the service only needs what's below and is otherwise independent.
+
+repeater: 192.168.1.100      # the RadioRA2 main repeater
+username: lutron             # integration access login (NOT the app login)
+password: integration
+
+mqtt:
+  host: 127.0.0.1
+  port: 1883                 # the house's plain broker, where the other device topics already are
+  prefix: lutron             # topic root: lutron/<id>, lutron/<id>/set, lutron/$status
+  # username: ...            # optional, if the broker requires auth
+  # password: ...
+  # client_id: lutron-mqtt
+
+devices:
+  # output: a 0..100 level (lights, switches, outlets, fans). "on" is 100, "off" is 0.
+  - { id: 165, kind: output, name: Dolphin switch }
+
+  # shade: an output plus tilt (lutron/<id> for the level, lutron/<id>/tilt for the tilt).
+  - { id: 12, kind: shade, name: Living room shade }
+
+  # sysvar: a Lutron integration variable; lutron/<id> carries its value.
+  - { id: 23, kind: sysvar, name: Vacation mode }
+
+  # keypad: physical / Pico buttons. Presses arrive on lutron/<id>/button/<btn>; publish "press" to
+  # lutron/<id>/button/<btn>/set to tap one; a button with an LED reports it on .../led.
+  - id: 8
+    kind: keypad
+    name: Entrance keypad
+    buttons:
+      - { id: 1, led: 81, name: Welcome }
+      - { id: 2, led: 82, name: Goodbye }
