@@ -25,8 +25,10 @@ def test_event_topic_mapping():
     assert b.event_topic({"type": "sysvar", "id": "23", "value": "2"}) == ("lutron/var/23", "2", True)
     assert b.event_topic({"type": "button", "id": "8", "button": "1", "action": "press"}) == \
         ("lutron/keypad/8/button/1", "press", False)
+    # an LED is reported by its component number (81): published under its button (1)
     assert b.event_topic({"type": "led", "id": "8", "button": "81", "on": True}) == \
-        ("lutron/keypad/8/button/81/led", "1", True)
+        ("lutron/keypad/8/button/1/led", "1", True)
+    assert b.event_topic({"type": "led", "id": "8", "button": "82", "on": True}) is None   # no button has it
 
 
 def test_event_topic_filters_unknown_and_mismatched():

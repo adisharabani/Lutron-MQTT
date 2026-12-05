@@ -75,7 +75,11 @@ class Bridge:
         if t == "button":
             return f"{p}/keypad/{dev.id}/button/{ev['button']}", ev["action"], False
         if t == "led":
-            return f"{p}/keypad/{dev.id}/button/{ev['button']}/led", "1" if ev["on"] else "0", True
+            # the repeater names an LED by its own component number (e.g. 81), not its button's (1)
+            btn = next((b.id for b in dev.buttons if b.led == ev["button"]), None)
+            if btn is None:
+                return None                     # an LED no listed button has
+            return f"{p}/keypad/{dev.id}/button/{btn}/led", "1" if ev["on"] else "0", True
         return None
 
     def set_commands(self, topic: str, payload: str) -> list[str]:
