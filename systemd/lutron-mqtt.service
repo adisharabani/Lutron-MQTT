@@ -1,6 +1,4 @@
-# Example unit. Adjust User, paths and the config location to the install, then:
-#   sudo cp systemd/lutron-mqtt.service /etc/systemd/system/
-#   sudo systemctl enable --now lutron-mqtt
+# Installed by infra/install.sh to /etc/systemd/system/lutron-mqtt.service.
 [Unit]
 Description=Lutron RadioRA2 to MQTT bridge
 After=network-online.target
@@ -8,7 +6,6 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# A venv with requirements.txt installed, and the config file:
 ExecStart=/opt/lutron-mqtt/venv/bin/python -m lutron_mqtt -c /etc/lutron-mqtt.yaml
 WorkingDirectory=/opt/lutron-mqtt/app
 Restart=always

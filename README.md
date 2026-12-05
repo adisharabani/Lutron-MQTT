@@ -53,8 +53,11 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
 ./venv/bin/python -m lutron_mqtt -c config.yaml        # -v for debug logging
 ```
 
-Or install it (`pip install .`) and use the `lutron-mqtt` console script. See
-`systemd/lutron-mqtt.service` for running it as a service.
+Or install it (`pip install .`) and use the `lutron-mqtt` console script.
+
+To run it as a service, `infra/install.sh` sets up a `lutron-mqtt` system user, a venv in
+`/opt/lutron-mqtt`, `/etc/lutron-mqtt.yaml` (from the example the first time — fill it in), and the
+systemd unit (`systemd/lutron-mqtt.service`), then enables and starts it. It is safe to re-run.
 
 ## Develop / test
 
