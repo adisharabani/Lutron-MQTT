@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 
 import aiomqtt
 
@@ -42,6 +43,15 @@ EVENT_NS = {"output": "output", "tilt": "output", "sysvar": "var", "button": "ke
 
 log = logging.getLogger("bridge")
 
+# Integration variables are kept across a repeater restart. A restart (e.g. after a programming
+# transfer) puts every variable back to its default (0) without telling anyone – the repeater drops
+# all integration connections first. So the bridge remembers each variable's last value, and when it
+# logs in again after losing the link for at most RESTORE_GAP seconds, a variable that now reads
+# differently is written back (and the reset value isn't published, so nothing downstream flips).
+# A longer outage, or the bridge's own (re)start, just takes what the repeater says.
+RESTORE_GAP = 15 * 60   # seconds offline within which variables are restored
+RESTORE_WINDOW = 60     # seconds after logging in during which the query answers are checked
+
 
 class Bridge:
     def __init__(self, cfg: Config):
@@ -51,6 +61,11 @@ class Bridge:
         self.status_topic = f"{self.prefix}/{protocol.STATUS}"
         self.structure_topic = f"{self.prefix}/{protocol.STRUCTURE}"
         self._pub_q: asyncio.Queue = asyncio.Queue()
+        self.clock = time.monotonic
+        self._vars: dict[str, str] = {}         # sysvar id → last value the repeater reported
+        self._down_at: float | None = None      # when the repeater link went down
+        self._restore: dict[str, str] = {}      # sysvar id → value to restore if it reads otherwise
+        self._restore_until = 0.0
         self.lutron = LutronClient(cfg.repeater, cfg.username, cfg.password,
                                    on_event=self._on_event, on_ready=self._on_ready, on_status=self._on_status)
 
@@ -140,16 +155,40 @@ class Bridge:
 
     # ------------------------------------------------------------------ repeater callbacks (sync)
     def _on_event(self, ev: dict) -> None:
+        if ev["type"] == "sysvar" and ("var", ev.get("id", "")) in self.by_key:
+            if self._check_restore(ev["id"], str(ev["value"])):
+                return
+            self._vars[ev["id"]] = str(ev["value"])
         out = self.event_topic(ev)
         if out:
             self._pub_q.put_nowait(out)
 
+    def _check_restore(self, var_id: str, value: str) -> bool:
+        """True if this variable's value is a reset to undo (it has been written back)."""
+        want = self._restore.pop(var_id, None)
+        if want is None or self.clock() > self._restore_until or value == want:
+            return False
+        log.warning("variable %s reads %s after the repeater came back (was %s): restoring it",
+                    var_id, value, want)
+        self.lutron.send(protocol.cmd_set_sysvar(var_id, want))
+        return True
+
     def _on_ready(self) -> None:
+        # after a short outage, check the variables' answers below against what they were
+        now = self.clock()
+        if self._down_at is not None and now - self._down_at <= RESTORE_GAP and self._vars:
+            self._restore = dict(self._vars)
+            self._restore_until = now + RESTORE_WINDOW
+        else:
+            self._restore = {}
+        self._down_at = None
         # enable every monitoring type first, so the repeater pushes all changes (incl. variables),
         # then read current state so the retained values are fresh right away.
         self.lutron.send_many([protocol.cmd_monitoring()] + self.initial_queries())
 
     def _on_status(self, up: bool) -> None:
+        if not up and self._down_at is None:
+            self._down_at = self.clock()
         self._pub_q.put_nowait((self.status_topic, "online" if up else "offline", True))
 
     # ------------------------------------------------------------------ run

@@ -160,3 +160,76 @@ def test_repeater_is_logged_in_to_again_after_a_broker_reconnect(monkeypatch):
     for s in (first, second):
         assert s.published[0] == ("lutron/$status", "offline")              # until the repeater is logged in to
         assert ("lutron/$status", "online") in s.published
+
+
+class _FakeLutron:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, c):
+        self.sent.append(c)
+
+    def send_many(self, cs):
+        self.sent += list(cs)
+
+
+def _restore_bridge():
+    b = _bridge()
+    b.lutron = _FakeLutron()
+    b.now = 1000.0
+    b.clock = lambda: b.now
+    return b
+
+
+def _published(b):
+    out = []
+    while not b._pub_q.empty():
+        out.append(b._pub_q.get_nowait())
+    return [o for o in out if not o[0].endswith("$status")]
+
+
+def test_variable_restored_after_short_repeater_restart():
+    b = _restore_bridge()
+    b._on_status(True); b._on_ready()
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})
+    assert _published(b) == [("lutron/var/23", "1", True)]
+    b._on_status(False)                     # the repeater restarts (e.g. a programming transfer) ...
+    b.now += 70
+    b.lutron.sent.clear()
+    b._on_status(True); b._on_ready()       # ... and comes back with the variable at its default
+    b._on_event({"type": "sysvar", "id": "23", "value": "0"})
+    assert "#SYSVAR,23,1,1" in b.lutron.sent
+    assert _published(b) == []              # the reset value is never published
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})   # the repeater confirms the restore
+    assert _published(b) == [("lutron/var/23", "1", True)]
+    b._on_event({"type": "sysvar", "id": "23", "value": "0"})   # a later real change goes through
+    assert _published(b) == [("lutron/var/23", "0", True)]
+
+
+def test_unchanged_variable_not_rewritten():
+    b = _restore_bridge()
+    b._on_ready()
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})
+    b._on_status(False); b.now += 5; b.lutron.sent.clear(); b._on_ready()
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})
+    assert not any(c.startswith("#SYSVAR") for c in b.lutron.sent)
+
+
+def test_no_restore_after_long_outage_or_fresh_start():
+    b = _restore_bridge()
+    b._on_ready()                           # fresh start: nothing known, take what it says
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})
+    b._on_status(False); b.now += 3600; b.lutron.sent.clear(); b._on_ready()
+    b._on_event({"type": "sysvar", "id": "23", "value": "0"})
+    assert not any(c.startswith("#SYSVAR") for c in b.lutron.sent)
+    assert ("lutron/var/23", "0", True) in _published(b)
+
+
+def test_restore_window_closes():
+    b = _restore_bridge()
+    b._on_ready()
+    b._on_event({"type": "sysvar", "id": "23", "value": "1"})
+    b._on_status(False); b.now += 10; b._on_ready(); b.lutron.sent.clear()
+    b.now += 120                            # no answer within the window: later values are real
+    b._on_event({"type": "sysvar", "id": "23", "value": "0"})
+    assert not any(c.startswith("#SYSVAR") for c in b.lutron.sent)
